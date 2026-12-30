@@ -9,7 +9,7 @@
   if (!context) { loading?.remove(); $("fatal").hidden = false; $("island").hidden = true; return; }
   const renderer = new T.WebGLRenderer({ canvas, context, antialias: true });
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = T.PCFSoftShadowMap;
+  renderer.shadowMap.type = T.PCFShadowMap;
   const land = new T.Scene(), camera = new T.PerspectiveCamera(46,1,0.045,160);
   const world = await makeBreakwater(land);
   const lantern = pierLantern(T);
