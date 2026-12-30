@@ -30,6 +30,11 @@
       <button id="return" aria-label="Return to the local gate"><svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M3 12h12M13 4h7v16h-7"/></svg><span>Return</span></button>
     </nav>
   </header>
+  <details id="players" hidden>
+    <summary><span id="player-count" role="status"></span><span id="company"></span></summary>
+    <ul id="roster" aria-label="Players in Breakwater"></ul>
+    <div id="headlands"></div>
+  </details>
   <button id="pet-note" hidden><span>Return to Ooga</span></button>
   <!-- AIM -->
   <div id="hint" role="status" hidden></div>
@@ -41,12 +46,12 @@
   </div>
   <div id="guide">
     <div id="actions" class="equipment-hud"><button id="jump">Jump</button></div>
-    <button id="action">
+    <button id="action" aria-labelledby="goal">
       <svg viewBox="0 0 24 24"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 2 4 0M12 3V2"/></svg>
       <span id="goal" role="status">Walk to the bell</span>
       <span id="bar"></span>
     </button>
-    <div id="keys"><b>WASD</b> Move <i></i> <b>Drag</b> Look <i></i> <b>Scroll</b> View <i></i> <b>Space</b> Jump</div>
+    <div id="keys"><b>WASD</b> Move <i></i> <b>Drag</b> Look <i></i> <b>J</b> Jetpack <i></i> <b>Space</b> Jump / Fly</div>
     <div id="touch">Left thumb to move · Drag to look</div>
   </div>
   <div id="joy-move" aria-hidden="true"><div id="stick"></div></div>
@@ -85,9 +90,8 @@
 </section>
 <script type="application/octet-stream" id="playerData">PLAYER_DATA</script>
 <script type="application/octet-stream" id="looksData">LOOKS_DATA</script>
-<script type="application/octet-stream" id="guestData">GUEST_DATA</script>
+<!-- CROSSING -->
 <!-- COAST -->
-<div id="loading" hidden>Preparing Breakwater…</div>
 <script>/* SCRIPT */</script>
 </body>
 </html>

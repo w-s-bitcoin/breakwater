@@ -21,7 +21,7 @@ async function makeBreakwater(scene) {
     tex.wrapS = tex.wrapT = T.RepeatWrapping;
     tex.repeat.set(repeat,repeat);
     tex.anisotropy = 8;
-    if (id.endsWith("-Diffuse")) tex.colorSpace = T.SRGBColorSpace;
+    if (id.endsWith("-Diffuse") || id.endsWith("_diff")) tex.colorSpace = T.SRGBColorSpace;
     return tex;
   }
   async function surface(id, repeat = 1, flip = true) {
@@ -42,9 +42,11 @@ async function makeBreakwater(scene) {
     geo.setIndex(attribute(3,1,Uint32Array));
     return new T.Mesh(geo,await surface(id,1,false));
   }
-  const [cliff,rocks,wood,stone,height,patina] = await Promise.all([
+  const [cliff,rocks,wood,stone,height,patina,turf,plaster,twig,mask,normal,bark,barkNormal] = await Promise.all([
     scan("coastal_cliff_01"), scan("coast_rocks_01"), surface("weathered_planks"),
-    surface("seaside_rock",4), texture("seaside_rock-Displacement",4), surface("rust_coarse_01")
+    surface("seaside_rock",4), texture("seaside_rock-Displacement",4), surface("rust_coarse_01"),
+    surface("aerial_grass_rock",3),surface("rough_plaster_broken"),
+    ...["twigs_diff","twigs_alpha","twigs_nor_gl","branches_diff","branches_nor_gl"].map(key=>texture("fir_sapling_medium-"+key))
   ]);
   const image = new HDRLoader().parse(bytes("sky.hdr").buffer);
   const sky = new T.DataTexture(image.data,image.width,image.height,T.RGBAFormat,image.type);
@@ -55,48 +57,23 @@ async function makeBreakwater(scene) {
   sky.needsUpdate = true;
   scene.environment = scene.background = sky;
   scene.backgroundRotation.y = scene.environmentRotation.y = 2.04;
-  scene.environmentIntensity = 0.85;
+  scene.environmentIntensity = 0.61;
   scene.backgroundIntensity = 0.25;
-  scene.fog = new T.FogExp2(0xa5908b,0.014);
-  const sun = new T.Vector3(0.27,0.16,-1).normalize();
-  const light = new T.DirectionalLight(0xffbf7b,3.3);
-  light.position.copy(sun).multiplyScalar(32);
+  scene.fog = new T.FogExp2(0xbcb6af,0.0048);
+  const sun = new T.Vector3(0.32,0.31,-1).normalize();
+  const light = new T.DirectionalLight(0xffc689,3.65);
+  const offset=sun.clone().multiplyScalar(55);
+  light.position.copy(offset);
   light.castShadow = true;
   light.shadow.mapSize.set(2048,2048);
   light.shadow.bias = -0.00016;
   light.shadow.normalBias = 0.009;
-  Object.assign(light.shadow.camera,{left:-13,right:13,top:9,bottom:-9,near:0.2,far:60});
-  scene.add(light,new T.HemisphereLight(0xfff4e9,0xffceb0,1.18));
-  const front = new T.DirectionalLight(0xffebd0,1.16);
+  Object.assign(light.shadow.camera,{left:-20,right:20,top:20,bottom:-20,near:0.2,far:115});
+  scene.add(light,light.target,new T.HemisphereLight(0xe1f0ff,0xffdbb7,.92));
+  const front = new T.DirectionalLight(0xffebd0,.93);
   front.position.set(3,4,6);
   scene.add(front);
-  cliff.position.set(-27,-3.18,-2);
-  cliff.rotation.y = 1.12;
-  cliff.scale.set(0.83,1.19,1);
-  scene.add(cliff);
-  const far = cliff.clone();
-  far.position.set(52,-3,-36);
-  far.rotation.y = -0.82;
-  far.scale.set(0.83,0.95,1);
-  scene.add(far);
-  rocks.position.set(0,-1.41,-3);
-  rocks.scale.set(0.95,1.37,0.97);
-  rocks.receiveShadow = true;
-  scene.add(rocks);
-  stone.displacementMap = height;
-  stone.displacementScale = 0.49;
-  const bankGeo = new T.PlaneGeometry(13.7,13.7,180,180);
-  const floor = new T.Mesh(bankGeo,stone);
-  floor.rotation.x = -Math.PI/2;
-  floor.position.set(0,-0.39,-2);
-  floor.receiveShadow = true;
-  scene.add(floor);
-  const points = bankGeo.attributes.position;
-  for (let i=0; i<points.count; i++) {
-    const x = points.getX(i), y = points.getY(i), r = Math.hypot(x,y);
-    points.setZ(i,0.16*Math.cos(x*2.9)*Math.sin(y*2.2)-0.035*r-Math.max(0,r-6.15)*1.85);
-  }
-  bankGeo.computeVertexNormals();
+  const coast=breakwaterCoast(T,scene,cliff,rocks,stone,height,turf);
   // A tileable wave-normal spectrum. The reflector samples it at several scales and velocities.
   const size = 512, pixels = new Uint8Array(size*size*4);
   for (let y=0;y<size;y++) for (let x=0;x<size;x++) {
@@ -115,14 +92,7 @@ async function makeBreakwater(scene) {
   ripples.minFilter = T.LinearMipmapLinearFilter;
   ripples.generateMipmaps = true;
   ripples.needsUpdate = true;
-  const sea = new Water(new T.PlaneGeometry(460,460),{
-    textureWidth:1024,textureHeight:1024,waterNormals:ripples,sunDirection:sun,
-    sunColor:0xffcf8b,waterColor:0x063344,distortionScale:3.2,fog:true
-  });
-  sea.rotation.x = -Math.PI/2;
-  sea.position.y = -0.79;
-  sea.material.uniforms.size.value = 14;
-  scene.add(sea);
+  const ocean=breakwaterOcean(T,scene,coast,sun,ripples);
   const dark = new T.MeshStandardMaterial({ color:0x27272b,roughness:0.43,metalness:0.65,normalMap:patina.normalMap });
   const bronze = new T.MeshStandardMaterial({ color:0xffb56a, metalness:0.88,roughness:0.53,
     normalMap:patina.normalMap,roughnessMap:patina.roughnessMap,normalScale:new T.Vector2(0.62,0.62) });
@@ -146,6 +116,16 @@ async function makeBreakwater(scene) {
     maps.get(mat).push(transform.matrix.clone());
   }
   function pole(mat,x,y,z,r,h) { put(cylinder,mat,x,y,z,r,h,r); }
+  const signals=breakwaterSignals(T,scene,coast,put,box,cylinder,ball,wood,dark,bronze,hot,plaster);
+  breakwaterGrove(T,scene,coast,stone,twig,mask,normal,bark,barkNormal);
+  // A sloped gangway lets a walker get back aboard from the water.
+  const gangway=new T.BoxGeometry(2.36,.13,9.19);
+  gangway.rotateX(Math.atan2(.857,3.29));
+  put(gangway,wood,0,coast.groundAt(0,13.555)-.066,13.555,1,1,1);
+  for (let i=0;i<11;i++) {
+    const z=9.24+i*.3;
+    put(box,post,0,coast.groundAt(0,z)+.016,z,2.31,.036,.06);
+  }
   // Timber slats share a continuous grain pattern with real crevices between boards.
   const boards = new T.BoxGeometry(1,1,1);
   const uv = boards.attributes.uv;
@@ -232,6 +212,36 @@ async function makeBreakwater(scene) {
   detail(new T.CylinderGeometry(0.075,0.065,2.16,24),dark,-1);
   detail(new T.SphereGeometry(0.164,28,18),bronze,-2.1);
   detail(new T.TorusGeometry(0.17,0.061,16,48),bronze,-0.2);
+  // Only solid parts take a hit. The expanding echo is never a target.
+  const targets = bell.children.slice(), cast = new T.Raycaster(), hits = [];
+  function bellContact(x,y,z,end) {
+    if (Math.min(z,end.z)>bellZ+2.4 || Math.max(z,end.z)<bellZ-2.4 ||
+        Math.min(x,end.x)>1.1 || Math.max(x,end.x)<-1.1) return false;
+    const ray = cast.ray;
+    ray.origin.set(x,y,z);
+    ray.direction.set(end.x-x,end.y-y,end.z-z);
+    const length = ray.direction.length();
+    if (length<1e-7) return false;
+    ray.direction.multiplyScalar(1/length);
+    cast.far = length+1e-5;
+    hits.length = 0;
+    cast.intersectObjects(targets,false,hits);
+    if (!hits.length) return false;
+    const p = hits[0].point;
+    end.x = p.x; end.y = p.y; end.z = p.z;
+    return true;
+  }
+  // Converge the shoulder camera and the muzzle on the same surface.
+  // Only the round's actual flight can ring the bell.
+  function aimSurface(end,x,y,z) {
+    if (!bellContact(x,y,z,end)) return;
+    // Aim 2 mm through the skin. Stopping exactly on a shared triangle edge
+    // can leave the last segment just outside both faces when fired off-axis.
+    const d = cast.ray.direction;
+    end.x += d.x*0.002;
+    end.y += d.y*0.002;
+    end.z += d.z*0.002;
+  }
   const echo = detail(new T.TorusGeometry(1,0.011,5,84),new T.MeshBasicMaterial({color:0xffda92,transparent:true}),-1.77);
   echo.castShadow = false;
   echo.rotation.x = Math.PI/2;
@@ -242,9 +252,21 @@ async function makeBreakwater(scene) {
     instances.receiveShadow = true;
     scene.add(instances);
   }
-  function update(t,since,impact) {
-    sea.material.uniforms.time.value = t*0.31;
-    sea.position.y = -0.79+0.061*Math.sin(t*1.4);
+  const shadowSites=[coast.west,coast.east,...coast.supplies];
+  function update(t,since,impact,dt,camera,rig) {
+    const p=rig.cave.root.position;
+    // Anchor the shadows to the island being visited so they stay still as the camera moves.
+    light.target.position.set(0,0,0);
+    for (let i=0;i<shadowSites.length;i++) {
+      const site=shadowSites[i];
+      if ((p.x-site.x)**2+(p.z-site.z)**2<26*26) {
+        light.target.position.set(site.x,site.y+5,site.z);
+        break;
+      }
+    }
+    light.position.copy(light.target.position).add(offset);
+    ocean.update(t,camera,p,rig.state.swimming,rig.state.speed);
+    signals.update(t,dt);
     bell.rotation.x = since<5 ? Math.sin(6.7*since)*Math.exp(-since*1.02)*0.62*impact : 0;
     echo.visible = since<1.45;
     if (echo.visible) {
@@ -252,8 +274,6 @@ async function makeBreakwater(scene) {
       echo.material.opacity = 1-since/1.45;
     }
   }
-  function onDeck(x,z) {
-    return z>=-6.42 && z<8.6 && (Math.abs(x)<1.46 || Math.abs(z+0.62)<0.89 && Math.abs(x)<4.23);
-  }
-  return { update, bellZ, onDeck };
+  return { update, bellZ, groundAt:coast.groundAt, waterAt:()=>coast.water, splash:ocean.splash,
+    supplies:coast.supplies, placePile:coast.placePile, signals, aimSurface, bellContact };
 }

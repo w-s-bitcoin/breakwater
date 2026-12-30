@@ -3,16 +3,17 @@
 (async () => {
   "use strict";
   const T = THREE, $ = id => document.getElementById(id), canvas = $("view");
+  // The chamber paints the crossing for hosted visits. Standalone has its own copy.
+  const loading=$("land-loading");
   const context = canvas.getContext("webgl2", { antialias: true, alpha: false });
-  if (!context) { $("fatal").hidden = false; $("island").hidden = true; return; }
+  if (!context) { loading?.remove(); $("fatal").hidden = false; $("island").hidden = true; return; }
   const renderer = new T.WebGLRenderer({ canvas, context, antialias: true });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = T.PCFSoftShadowMap;
   const land = new T.Scene(), camera = new T.PerspectiveCamera(46,1,0.045,160);
-  $("loading").hidden = false;
   const world = await makeBreakwater(land);
   const lantern = pierLantern(T);
-  $("loading").hidden = true;
+  loading?.remove();
   let elapsed = 0, frames = 0;
   const gate = new T.Scene(), showcase = new T.Group();
   gate.background = new T.Color(0x122b3d);
@@ -30,7 +31,7 @@
   plinth.position.set(0.12,-0.125,0);
   showcase.add(plinth);
   const original = Uint8Array.from(atob($("playerData").textContent), c => c.charCodeAt(0));
-  const guest = Uint8Array.from(atob($("guestData").textContent), c => c.charCodeAt(0));
+  const guest = {handle:"Tidewalker",github:"tidewalker"};
 
   $("jump").after($("attack-hud"));
   const gatePose = new T.Group();
@@ -42,9 +43,12 @@
   const studio = !linked && incoming.has("studio");
   $("avatar").parentElement.hidden=!studio;
   const rules = {pets:true,weapons:"visitor",jetpack:true,abilities:true};
-  let rig, sdk, mallet, bananas, lastTime, audio, hintUntil=0, time=0, rungAt=-10, impact=1;
-  let preview=false, walkToBell=false, revision=0, updating=false;
+  let rig, sdk, mallet, lastTime, audio, hintUntil=0, time=0, rungAt=-10, impact=1;
+  let gameVolume=1, gameOutput, effects, visit;
+  let preview=false, walkToBell=false, byHand=false, revision=0, updating=false;
   const guide = {x:0,z:world.bellZ};
+  const pier = {position:{x:0,y:world.groundAt(0,5.45),z:5.45},yaw:0,keepView:true};
+  let stalled=0;
   const originalLabel = "Press U in the land to update your look. Files stay local.";
   const picker = lookPicker($,(patch,sequence=++revision)=>rig.updateAppearance(patch,sequence));
   function reportLook() {
@@ -103,26 +107,21 @@
   }
   if (!linked) window.addEventListener("resize",()=>resize(window.innerWidth,window.innerHeight));
   // Local practice supplies, never drawn from the shared pile or a player's account.
+  const piles=[];
+  let besidePile=false;
   const reloadPolicy = {
     near(cave) {
-      const p = cave.root.position;
-      return cave.weapon.secondaryOwned && p.y-cave.baseY<=bananas.position.y+1.2 &&
-        Math.hypot(p.x-bananas.position.x,p.z-bananas.position.z)<1.85;
+      if (!cave.weapon.secondaryOwned) return false;
+      const p=cave.root.position;
+      for (let i=0;i<piles.length;i++) {
+        const pile=piles[i], site=pile.object.position;
+        if (pile.object.visible && (p.x-site.x)**2+(p.z-site.z)**2<(pile.radius+1.35)**2 &&
+          Math.abs(p.y-cave.baseY-world.groundAt(p.x,p.z))<=1.2) return true;
+      }
+      return false;
     },
     available:()=>true, consume() {}
   };
-  function practicePile() {
-    const pile = new T.Group(), fruit = sdk.bananaGeometry(), skin = new T.MeshLambertMaterial({vertexColors:true});
-    pile.position.set(1.16,0.075,0);
-    for (let i=0;i<6;i++) {
-      const banana = new T.Mesh(fruit,skin);
-      banana.scale.setScalar(0.68);
-      banana.rotation.y = i*1.23;
-      banana.position.y = i*0.067;
-      pile.add(banana);
-    }
-    return pile;
-  }
   function showSignature() {
     const button = $("signature"), label = rig.signatureLabel;
     button.hidden = !label || !!rig.cave.pet?.drive;
@@ -142,8 +141,7 @@
     $("jetAllowed").checked = rules.jetpack;
     $("abilities").checked = rules.abilities;
     showSignature();
-    bananas.visible = rules.weapons==="visitor";
-    land.add(bananas);
+    for (const pile of piles) pile.object.visible = rules.weapons==="visitor";
     const pet = rig.companion==="python-ground-v1" ? "Slithering python" : sdk.pets[rig.companion];
     const hat=rig.hat ? sdk.hats.find(item=>item.id===rig.hat.item) : null;
     $("summary").textContent = rig.handle + (hat ? " · "+hat.label : "") + (pet ? " · "+pet : "") + (rig.movements ? " · Custom motion" : "");
@@ -154,35 +152,54 @@
     rig?.dispose();
     sdk = createOogaSDK(T);
     mallet = bellMallet(sdk);
-    bananas ||= practicePile();
+    if (!piles.length) {
+      for (const site of world.supplies) {
+        const pile=sdk.bananaPile(100_000);
+        world.placePile(pile,site);
+        piles.push(pile);
+      }
+    }
     rig = sdk.open(bytes,{
       expectedDigest,defaultOoga,
-      appearance:appearance || picker.init(sdk,bytes===original,bytes===guest),
+      appearance:appearance || picker.init(sdk,bytes===original,defaultOoga===guest),
       rules:rulesForLand(), equipment:true, jetpack:true, spare:true, reloadPolicy,
       canvas, jump:$("jump"), width:innerWidth, height:innerHeight, hint,
-      spawn:{x:0,z:5.45}, groundAt:()=>0.067, walkable:(_x,_z,x,z)=>walkable(x,z),
+      spawn:pier.position, groundAt:world.groundAt, waterAt:world.waterAt, onSplash:world.splash, walkable,
+      aimSurface:world.aimSurface,
+      absorbProjectile(x,y,z,end) {
+        if (!world.bellContact(x,y,z,end)) return false;
+        ringBell(0.8);
+        return true;
+      },
       onStrike:power=>{ if (nearBell()) ringBell(power); }
     });
+    // Retain the pilot's view, zoom, near plane and projection blend.
+    rig.camera.far=18000;
     revision = 0;
     rig.bindActions({
       ability:{
         label:"Dash", activeLabel:"Dashing", duration:0.55, cooldown:1.6,
         dash:{speed:17,turn:4,acceleration:16},
         enabled:()=>!rig.cave.weapon.meleeHeld,
-        start() { wakeAudio(); walkToBell=false; lantern.putAway(); },
+        start() { walkToBell=false; lantern.putAway(); },
         end(_,reason) {
           if (reason!=="cancelled" && nearBell()) ringBell(1);
         }
       },
       action:{
         button:$("action"),text:$("goal"),label:bellLabel,run:begin,
-        release(_,cancelled) { if (cancelled) rig.cancel(); else rig.attack(false); }
+        release(_,cancelled) {
+          if (cancelled) rig.cancel();
+          else if (byHand) { if (nearBell()) ringBell(0.6); }
+          else rig.attack(false);
+          byHand=false;
+        }
       }
     });
     landRules();
     $("name").textContent = rig.handle;
     $("original").setAttribute("aria-pressed",bytes===original);
-    $("guest").setAttribute("aria-pressed",bytes===guest);
+    $("guest").setAttribute("aria-pressed",defaultOoga===guest);
     $("note").textContent = originalLabel;
     land.add(rig.pose);
     rig.step(1/60);
@@ -262,7 +279,7 @@
     }
   };
   $("original").onclick = () => load(original);
-  $("guest").onclick = () => load(guest);
+  $("guest").onclick = () => load(null,undefined,undefined,guest);
   $("import").onclick = () => { updating=false; $("file").click(); };
   $("addLook").onclick = $("revise").onclick = () => { updating=true; $("file").click(); };
   $("file").onchange = e => {
@@ -324,47 +341,118 @@
   };
   $("camera").onclick = () => { rig.pilot.resetCamera(); canvas.focus(); };
   $("signature").onclick = () => { rig.signature(); canvas.focus(); };
-  function nearBell() { return Math.hypot(position().x,position().z-world.bellZ)<2.35; }
+  function nearBell() {
+    const p=position();
+    return Math.hypot(p.x,p.z-world.bellZ)<2.35 && p.y-rig.cave.baseY<3.65;
+  }
+  function destination() {
+    const p=position(), feet=p.y-rig.cave.baseY;
+    const site=world.signals.station(p.x,p.z,feet);
+    if (site) return site;
+    return rig.state.swimming || Math.abs(p.x)>4.8 || p.z< -7 || p.z>12.4 || feet>4 ? 3 : 0;
+  }
+  // Allocate the bell once. An automatic burst retriggers the same five partials.
+  const partials = [];
+  function prepareAudio() {
+    if (!window.AudioContext || audio) return;
+    audio = new AudioContext();
+    gameOutput=audio.createGain();
+    gameOutput.gain.value=gameVolume;
+    gameOutput.connect(audio.destination);
+    effects=audio.createGain();
+    effects.connect(gameOutput);
+    for (const ratio of [1,2.049,2.52,3.85,5.1]) {
+      const osc = audio.createOscillator(), node = audio.createGain();
+      osc.frequency.value = 308*ratio;
+      node.gain.value = 0;
+      osc.connect(node).connect(effects);
+      osc.start();
+      partials.push({gain:node.gain,level:0.16/ratio,decay:3.9/Math.sqrt(ratio)});
+    }
+  }
   function wakeAudio() {
-    if (!window.AudioContext) return;
-    audio ||= new AudioContext();
-    if (audio.state === "suspended") audio.resume();
+    if (!audio) prepareAudio();
+    if (audio?.state==="suspended" || audio?.state==="interrupted") audio.resume().catch(()=>{});
+  }
+  const audioEvents = new AbortController();
+  for (const event of ["pointerdown","pointerup","keydown","touchend"]) {
+    window.addEventListener(event,wakeAudio,{capture:true,signal:audioEvents.signal});
   }
   function ring() {
     if (!audio) return;
     const now = audio.currentTime;
-    for (const ratio of [1,2.049,2.52,3.85,5.1]) {
-      const osc = audio.createOscillator(), gain = audio.createGain();
-      osc.frequency.value = 308*ratio;
-      gain.gain.setValueAtTime(0,now);
-      gain.gain.linearRampToValueAtTime(0.16*impact/ratio,now+0.009);
-      gain.gain.exponentialRampToValueAtTime(0.0001,now+3.9/Math.sqrt(ratio));
-      osc.connect(gain).connect(audio.destination);
-      osc.start(now); osc.stop(now+4);
+    for (const {gain,level,decay} of partials) {
+      const current=gain.value;
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(current,now);
+      gain.linearRampToValueAtTime(level*impact,now+0.009);
+      gain.exponentialRampToValueAtTime(0.0001,now+decay);
+      gain.linearRampToValueAtTime(0,now+decay+0.02);
     }
   }
 
-  function ringBell(power) {
-    lantern.putAway();
+  // Only a local contact sends a pulse. Hearing a visitor must never cancel
+  // our walk, put away our lantern or send a second bell back to the room.
+  let room=null, signals=0;
+  function playBell(power) {
     impact = 0.44+0.56*power;
     rungAt=time;
     ring();
   }
+  function ringBell(power) {
+    lantern.putAway();
+    playBell(power);
+    room?.pulse(0,Math.round(power*100));
+  }
+  function hearBell({player,key,value}) {
+    if (key!==0) return;
+    if (time-rungAt>.7) hint(player.handle+" rang the pier bell");
+    playBell(value/100);
+  }
+  function lightHeadlands(flags,announce) {
+    if (signals===flags) return;
+    signals=flags;
+    world.signals.setFlags(flags);
+    if (announce && flags) hint(flags===3 ? "Both headlands are lit!" :
+      flags===1 ? "Start the windmill on the eastern cliff" : "Light the lighthouse on the western cliff");
+  }
   function begin() {
-    wakeAudio();
-    if (!nearBell()) {
+    byHand=false;
+    const site=destination();
+    if (site) {
+      walkToBell=false;
+      lantern.putAway();
+      if (site===3) {
+        rig.pilot.navigate(pier);
+        hint("Back at Breakwater Pier");
+      } else if (room) room.activate(site-1);
+      else lightHeadlands(signals|site,true);
+    } else if (!nearBell()) {
       walkToBell = !walkToBell;
+      stalled=0;
       if (walkToBell) lantern.take(rig);
       else lantern.putAway();
     }
-    else if (rules.weapons==="none") ringBell(0.6);
+    else if (rules.weapons==="none") byHand=true;
     else {
       if (!rig.cave.weapon.primaryEquipped) rig.pilot.weaponMode(1);
       rig.attack(true);
     }
   }
+  const icon=$("action").querySelector("path");
+  const symbols=[icon.getAttribute("d"),
+    "M6 21h12M8 21l1-11h6l1 11M8 10h8V6l-4-3-4 3zM2 6l3 1M19 7l3-1M9 15h6",
+    "M7 21h10l-2-8M9 13l-2 8M12 10L7 2 4 5zM12 10l8-5-3-3zM12 10l5 8 3-3zM12 10l-8 5 3 3z",
+    "M9 4L3 10l6 6M4 10h11a6 6 0 0 1 0 12h-3"];
+  let currentIcon=0;
   function bellLabel() {
-    return rig.cave.weapon.meleeHeld ? "Release to swing" : time-rungAt<2.6 ? "The bell is ringing!" :
+    const site=destination();
+    if (site!==currentIcon) {
+      currentIcon=site;
+      icon.setAttribute("d",symbols[site]);
+    }
+    if (site) return site===1 ? "Light the lighthouse" : site===2 ? "Start the windmill" : "Return to pier";
+    return byHand ? "Release to ring" : rig.cave.weapon.meleeHeld ? "Release to swing" : time-rungAt<2.6 ? "The bell is ringing!" :
       nearBell() ? rules.weapons==="none" ? "Ring the bell" : "Hold to ring" :
       walkToBell ? "Stop walking" : "Walk to the bell";
   }
@@ -374,17 +462,22 @@
     if (!rig || e.repeat || e.defaultPrevented || preview || e.altKey || e.ctrlKey || e.metaKey) return;
     if (studio && e.code==="KeyU" && rig.signatureKey!=="u") { updating=true; $("file").click(); }
     else if (studio && e.code==="Backquote") $("meter").hidden=!$("meter").hidden;
-    else if (e.code==="KeyV") wakeAudio();
   },true);
-  const obstacles = [[0,world.bellZ,1.1]];
+  const obstacles = [[0,world.bellZ,1.1,4.22]];
   for (const side of [-1,1]) {
-    obstacles.push([side*1.62,world.bellZ,0.75],[side*1.98,-2.45,0.63],[side*1.98,1.12,0.63]);
+    obstacles.push([side*1.62,world.bellZ,0.65,4.22]);
+    for (const z of [8.91,6.36,3.54,1.12,-2.45,-6.74]) obstacles.push([side*(z>3.3 ? 2.08 : 1.98),z,.46,1.84]);
   }
-  function walkable(x,z) {
-    if (!world.onDeck(x,z)) return false;
+  function walkable(ax,az,x,z,feet) {
+    // Reject vertical faces on foot or in the water. The pilot checks the floor at
+    // flight height, so a jetpack can clear the same ledge from above.
+    if (world.groundAt(x,z)>feet+.39) return false;
+    if (Math.abs(x)>2.8 || z< -7.4 || z>9.6) return true;
     for (let i=0;i<obstacles.length;i++) {
       const o = obstacles[i];
-      if (Math.hypot(x-o[0],z-o[1])<o[2]) return false;
+      if (feet>=o[3]) continue;
+      const d=(x-o[0])**2+(z-o[1])**2;
+      if (d<o[2]*o[2] && d<(ax-o[0])**2+(az-o[1])**2) return false;
     }
     return true;
   }
@@ -406,9 +499,10 @@
       camera.lookAt(0,0.97,0);
       renderer.toneMapping = T.NoToneMapping;
       renderer.render(gate,camera);
+      visit?.broadcastFrame(null);
       return;
     }
-    if (walkToBell && (rig.cave.pet?.drive || rig.pilot.controls.moving() || Math.hypot(position().x,position().z-world.bellZ)<1.5)) walkToBell=false;
+    if (walkToBell && (rig.cave.pet?.drive || rig.pilot.controls.moving() || destination() || Math.hypot(position().x,position().z-world.bellZ)<1.5)) walkToBell=false;
     guide.z=Math.abs(position().x)>1.2 ? position().z : world.bellZ;
     rig.step(dt,walkToBell ? guide : null);
     lantern.step(dt,rig);
@@ -418,17 +512,24 @@
       showSignature();
     }
     rig.applyCamera(camera);
-    if (walkToBell && !rig.state.speed) walkToBell=false;
+    for (let i=0;i<piles.length;i++) if (piles[i].object.visible) piles[i].update(camera);
+    const near=reloadPolicy.near(rig.cave);
+    if (near && !besidePile) hint("100,000 bananas · Practice supplies");
+    besidePile=near;
+    stalled=walkToBell && !rig.state.speed ? stalled+dt : 0;
+    if (stalled>.35) { walkToBell=false; lantern.putAway(); }
     const weapon=rig.cave.weapon;
     rig.actions.refresh();
     const view=rig.pilot.view==="first-person" ? "3rd person" : "1st person";
     if ($("perspective").textContent!==view) $("perspective").textContent=view;
     if (weapon.meleeHeld || $("bar").style.transform!=="scaleX(0)") $("bar").style.transform="scaleX("+(weapon.meleeHeld ? weapon.meleeCharge : 0)+")";
     if (time>hintUntil && !$("hint").hidden) $("hint").hidden=true;
-    world.update(time,time-rungAt,impact);
+    world.update(time,time-rungAt,impact,dt,camera,rig);
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
     renderer.render(land,camera);
+    // Hand off the public WebGL buffer before the browser discards it.
+    visit?.broadcastFrame(canvas);
     if (!$("meter").hidden) {
       elapsed += duration;
       frames++;
@@ -440,14 +541,58 @@
       }
     }
   }
+  // Membership comes from the chamber. The land only draws the public list.
+  let landed=false;
+  function showRoom(snapshot) {
+    const {status,self,players,slot,flags}=snapshot;
+    const continuing=room?.self===self;
+    room=status==="joined" ? snapshot : null;
+    const panel=$("players"), list=$("roster");
+    panel.hidden=false;
+    panel.dataset.live=status==="joined";
+    list.replaceChildren();
+    const others=players.filter(p=>p.id!==self);
+    $("company").textContent=others.length===1 ? others[0].handle : "";
+    if (status!=="joined") {
+      panel.open=false;
+      $("player-count").textContent=({joining:"Joining…",reconnecting:"Reconnecting…",
+        replaced:"Open elsewhere",full:"Room full",offline:"Offline"})[status];
+      return;
+    }
+    lightHeadlands(flags&3,continuing);
+    $("headlands").textContent="Lighthouse "+(signals&1 ? "lit" : "off")+" · Windmill "+(signals&2 ? "on" : "off");
+    // Use the assigned pier berth once. A later join or reconnect must not
+    // drag a visitor back from the islands or change their camera.
+    if (!landed && Number.isInteger(slot)) {
+      landed=true;
+      const x=slot%2 ? -.79 : .79, z=pier.position.z-(slot>>1)*2.4-(slot%2)*.65;
+      rig.pilot.navigate({position:{x,y:world.groundAt(x,z),z},yaw:pier.yaw,keepView:true});
+      rig.step(0);
+    }
+    $("player-count").textContent=players.length===1 ? "1 player" : players.length+" players";
+    for (const member of [players.find(p=>p.id===self),...others]) {
+      const item=document.createElement("li");
+      item.textContent=member.handle+(member.id===self ? " (you)" : "");
+      list.append(item);
+    }
+  }
   if (linked) {
-    connectOogaLand({
+    visit=connectOogaLand({
+      gameSound:()=>effects,
+      shellChanged({volume,width}) {
+        gameVolume=volume;
+        if (gameOutput) gameOutput.gain.setTargetAtTime(volume,audio.currentTime,0.012);
+        $("place").toggleAttribute("data-compact",width<190);
+      },
+      roomChanged:showRoom,
+      roomPulse:hearBell,
       resize,
       open(bytes,{appearance,expectedDigest,defaultOoga}) {
         load(bytes,appearance,expectedDigest,defaultOoga);
         return rig;
       },
       start() {
+        prepareAudio();
         canvas.focus();
         nextFrame=requestAnimationFrame(frame);
       },
@@ -455,6 +600,8 @@
       dispose() {
         cancelAnimationFrame(nextFrame);
         lantern.dispose();
+        for (const pile of piles) pile.dispose();
+        audioEvents.abort();
         audio?.close();
         renderer.dispose();
       }
@@ -463,6 +610,7 @@
   }
   load(original);
   fit();
+  prepareAudio();
   if (studio) leave(false);
   nextFrame=requestAnimationFrame(frame);
 })();

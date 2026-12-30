@@ -37,12 +37,12 @@ const loader = member("examples/jsm/loaders/HDRLoader.js")
   .replace("import {", "const {").replace("} from 'three';", "} = THREE;").replace("export { HDRLoader };", "return HDRLoader;");
 const water = member("examples/jsm/objects/Water.js")
   .replace("import {", "const {").replace("} from 'three';", "} = THREE;").replace("export { Water };", "return Water;");
-const contents = [read("ooga-three.js"), read("looks.js"),
+const contents = ["/* "+member("LICENSE")+" */", read("ooga-three.js"), read("looks.js"),
   "const HDRLoader = (() => {" + loader + "})();", "const Water = (() => {" + water + "})();",
-  read("breakwater.js"), read("game.js")];
+  read("coast.js"), read("ocean.js"), read("gulls.js"), read("landmarks.js"), read("grove.js"), read("breakwater.js"), read("game.js")];
 const game=contents.join("\n;\n"), template=read("index.html");
 const body=template.slice(template.indexOf("<body>")+6,template.indexOf("<script>/* SCRIPT */"))
-  .replace("<!-- COAST -->","").replace("PLAYER_DATA","").replace("GUEST_DATA","").replace("LOOKS_DATA","e30=");
+  .replace("<!-- CROSSING -->","").replace("<!-- COAST -->","").replace("PLAYER_DATA","").replace("LOOKS_DATA","e30=");
 const css=read("style.css").replace(/@media\s*(?:\(pointer:\s*coarse\),\s*)?/g,"@container ").replaceAll("vw","cqw");
 const files={};
 for (const {name,bytes} of assets) {
@@ -59,11 +59,13 @@ console.log("Connected package",connected);
 if (process.argv.includes("--standalone")) {
   const {aimStyles,aimMarkup,equipmentMarkup}=await import(sdkFile("assemble.mjs"));
   const {player,looks}=JSON.parse(readFileSync(resolve(out,"offline-visitor.json"),"utf8"));
-  const guest=readFileSync(resolve(out,"guest.json"));
   const sdk=readFileSync(resolve(out,"ooga-three-1.js"),"utf8");
   const runtime=three+"\n;\n"+sdk;
-  const style = read("style.css")+"\n"+aimStyles(), script = (runtime+"\n;\n"+game).replace(/<\/script/gi, "<\\/script");
+  const crossing=readFileSync(sdkFile("crossing.html"),"utf8").replace("Independent land","Breakwater");
+  const style = read("style.css")+"\n"+aimStyles()+"\n"+readFileSync(sdkFile("crossing.css"),"utf8");
+  const script = (runtime+"\n;\n"+game).replace(/<\/script/gi, "<\\/script");
   const page = template
+    .replace("<!-- CROSSING -->",crossing)
     .replace("<!-- AIM -->", aimMarkup)
     .replace("<!-- EQUIPMENT -->", equipmentMarkup)
     .replace("<!-- COAST -->", () => assets.map(({name,bytes}) =>
@@ -71,8 +73,7 @@ if (process.argv.includes("--standalone")) {
     .replace("STYLE_HASH", hash(style)).replace("SCRIPT_HASH", hash(script))
     .replace("/* STYLE */", () => style).replace("/* SCRIPT */", () => script);
   const html=page.replace("PLAYER_DATA",player)
-    .replace("LOOKS_DATA",Buffer.from(JSON.stringify(looks)).toString("base64"))
-    .replace("GUEST_DATA",guest.toString("base64"));
+    .replace("LOOKS_DATA",Buffer.from(JSON.stringify(looks)).toString("base64"));
   writeFileSync(resolve(output,"breakwater.html"),html);
   console.log("Standalone",resolve(output,"breakwater.html"));
 }
